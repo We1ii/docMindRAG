@@ -26,6 +26,19 @@ CATEGORY_MAP = {
     "10_研发环境权限申请与数据合规脱敏规范.md": "研发规范",
 }
 
+ROLE_MAP = {
+    "01_差旅与报销管理制度.md": ["*"],
+    "02_研发运维SOP与故障应急手册.md": ["rd", "ops", "admin"],
+    "03_研发安全与代码发布规范.md": ["rd", "ops", "admin"],
+    "04_业务招待与团建费用报销制度.md": ["hr", "finance", "admin"],
+    "05_采购申请与固定资产管理办法.md": ["hr", "finance", "admin"],
+    "06_考勤休假与加班调休制度.md": ["*"],
+    "07_数据库慢查询与Redis性能治理指南.md": ["rd", "ops", "admin"],
+    "08_微服务接口规范与全局错误码手册.md": ["rd", "ops", "admin"],
+    "09_监控告警分级与值班OnCall规范.md": ["rd", "ops", "admin"],
+    "10_研发环境权限申请与数据合规脱敏规范.md": ["ops", "admin"],
+}
+
 
 def main():
     parser = argparse.ArgumentParser(description="导入示例企业知识库")
@@ -42,9 +55,10 @@ def main():
         with open(path, "rb") as f:
             raw = f.read()
         cat = CATEGORY_MAP.get(fname, "通用")
-        res = pipeline.ingest_bytes(fname, raw, category=cat, force=args.force)
+        roles = ROLE_MAP.get(fname, ["*"])
+        res = pipeline.ingest_bytes(fname, raw, category=cat, allowed_roles=roles, force=args.force)
         print(
-            f"[{res.status}] {res.filename} ({cat}) -> "
+            f"[{res.status}] {res.filename} ({cat} | roles={','.join(res.allowed_roles)}) -> "
             f"{res.parent_chunks} parents / {res.child_chunks} children | vector={res.vector_indexed}"
         )
     vec_store.close()

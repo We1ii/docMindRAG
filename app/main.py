@@ -1,7 +1,8 @@
 """DocMindRAG FastAPI 服务入口"""
 import os
 from functools import lru_cache
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from typing import Optional
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -12,7 +13,16 @@ from app.retrieval.embeddings import is_embedding_enabled
 from app.retrieval.hybrid import HybridRetriever
 from app.retrieval.reranker import is_rerank_enabled
 from app.retrieval.vector_store import VectorStore
-from app.schemas import ChatRequest, ChatResponse, DocumentInfo, IngestResponse
+from app.schemas import (
+    AuditLogEntry,
+    ChatRequest,
+    ChatResponse,
+    DocumentInfo,
+    FeedbackRequest,
+    IngestResponse,
+    MetricsResponse,
+)
+from app.store.audit_store import AuditStore
 from app.store.doc_store import DocStore
 
 app = FastAPI(
@@ -38,9 +48,10 @@ class ServiceContainer:
     def __init__(self, doc_store: DocStore, vector_store: VectorStore, llm_client=None):
         self.doc_store = doc_store
         self.vector_store = vector_store
+        self.audit_store = AuditStore(db_path=doc_store.db_path)
         self.pipeline = IngestionPipeline(doc_store, vector_store)
         self.retriever = HybridRetriever(doc_store, vector_store)
-        self.qa_engine = QAEngine(self.retriever, llm_client=llm_client)
+        self.qa_engine = QAEngine(self.retriever, llm_client=llm_client, audit_store=self.audit_store)
 
 
 @lru_cache(maxsize=1)
@@ -61,14 +72,18 @@ def health(svc: ServiceContainer = Depends(get_services)):
 
 
 @app.get("/api/documents", response_model=list[DocumentInfo])
-def list_documents(svc: ServiceContainer = Depends(get_services)):
-    return svc.doc_store.list_documents()
+def list_documents(
+    x_user_role: Optional[str] = Header(None, alias="X-User-Role"),
+    svc: ServiceContainer = Depends(get_services),
+):
+    return svc.doc_store.list_documents(user_role=x_user_role)
 
 
 @app.post("/api/documents/upload", response_model=IngestResponse)
 async def upload_document(
     file: UploadFile = File(...),
     category: str = Form("通用"),
+    allowed_roles: str = Form("*"),
     force: bool = Form(False),
     svc: ServiceContainer = Depends(get_services),
 ):
@@ -78,7 +93,13 @@ async def upload_document(
     if not raw:
         raise HTTPException(status_code=400, detail="上传文件为空")
     try:
-        return svc.pipeline.ingest_bytes(file.filename, raw, category=category, force=force)
+        return svc.pipeline.ingest_bytes(
+            file.filename,
+            raw,
+            category=category,
+            allowed_roles=allowed_roles,
+            force=force,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
@@ -93,17 +114,53 @@ def delete_document(doc_id: str, svc: ServiceContainer = Depends(get_services)):
     return {"status": "deleted", "doc_id": doc_id}
 
 
+def _resolve_role(req: ChatRequest, header_role: Optional[str]) -> ChatRequest:
+    if not req.user_role and header_role:
+        return req.model_copy(update={"user_role": header_role})
+    return req
+
+
 @app.post("/api/chat", response_model=ChatResponse)
-def chat(req: ChatRequest, svc: ServiceContainer = Depends(get_services)):
+def chat(
+    req: ChatRequest,
+    x_user_role: Optional[str] = Header(None, alias="X-User-Role"),
+    svc: ServiceContainer = Depends(get_services),
+):
     try:
-        return svc.qa_engine.answer(req)
+        return svc.qa_engine.answer(_resolve_role(req, x_user_role))
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/api/chat/stream")
-def chat_stream(req: ChatRequest, svc: ServiceContainer = Depends(get_services)):
+def chat_stream(
+    req: ChatRequest,
+    x_user_role: Optional[str] = Header(None, alias="X-User-Role"),
+    svc: ServiceContainer = Depends(get_services),
+):
     return StreamingResponse(
-        svc.qa_engine.stream_answer(req),
+        svc.qa_engine.stream_answer(_resolve_role(req, x_user_role)),
         media_type="text/event-stream",
     )
+
+
+@app.post("/api/feedback")
+def submit_feedback(req: FeedbackRequest, svc: ServiceContainer = Depends(get_services)):
+    ok = svc.audit_store.set_feedback(req.trace_id, req.rating, req.comment)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"未找到对应问答记录: {req.trace_id}")
+    return {"status": "recorded", "trace_id": req.trace_id, "rating": req.rating}
+
+
+@app.get("/api/metrics", response_model=MetricsResponse)
+def get_metrics(svc: ServiceContainer = Depends(get_services)):
+    return svc.audit_store.get_metrics()
+
+
+@app.get("/api/audit/logs", response_model=list[AuditLogEntry])
+def list_audit_logs(
+    limit: int = Query(30, ge=1, le=200),
+    only_bad_cases: bool = Query(False),
+    svc: ServiceContainer = Depends(get_services),
+):
+    return svc.audit_store.list_logs(limit=limit, only_bad_cases=only_bad_cases)

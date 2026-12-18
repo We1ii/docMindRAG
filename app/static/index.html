@@ -107,6 +107,119 @@
       transition: background 0.15s;
     }
     .docs-link:hover { background: #1e293b; }
+    .role-select {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn-metrics {
+      background: #1d4ed8;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-metrics:hover { background: #2563eb; }
+    .role-tag {
+      background: #fef3c7;
+      color: #92400e;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .role-tag.pub { background: #ecfdf5; color: #065f46; }
+    .fb-bar {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+    .fb-btns { display: flex; gap: 6px; }
+    .fb-btn {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text-muted);
+      border-radius: 7px;
+      padding: 3px 9px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .fb-btn:hover { border-color: #94a3b8; color: var(--text); }
+    .fb-btn.active-up { background: var(--success-soft); border-color: var(--success); color: var(--success); font-weight: 600; }
+    .fb-btn.active-down { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); font-weight: 600; }
+
+    /* Modal for Metrics & Audit Logs */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #fff;
+      border-radius: 14px;
+      width: min(960px, 100%);
+      max-height: 86vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+    }
+    .modal-head {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-body {
+      padding: 16px 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .kpi-card {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .kpi-label { font-size: 11.5px; color: var(--text-muted); }
+    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 4px; color: var(--text); }
+    .audit-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .audit-table th, .audit-table td {
+      border-bottom: 1px solid var(--border);
+      padding: 8px 6px;
+      text-align: left;
+      vertical-align: top;
+    }
+    .audit-table th { color: var(--text-muted); font-weight: 600; background: var(--surface-soft); }
 
     /* Main Layout */
     .layout {
@@ -558,9 +671,20 @@
       <div class="brand-badge">D</div>
       <div>DocMindRAG <span class="brand-sub">企业级混合检索知识库问答</span></div>
     </div>
-    <div class="health-bar" id="healthBar">
-      <span class="pill"><span class="dot"></span>连接中...</span>
-      <a class="docs-link" href="/docs" target="_blank">Swagger API ↗</a>
+    <div class="health-bar">
+      <select class="role-select" id="userRole" title="切换 RBAC 当前访问角色（检索前过滤）">
+        <option value="admin">角色: admin（全部权限）</option>
+        <option value="rd">角色: rd（研发工程师）</option>
+        <option value="ops">角色: ops（运维/SRE）</option>
+        <option value="hr">角色: hr（人事行政）</option>
+        <option value="finance">角色: finance（财务）</option>
+        <option value="employee">角色: employee（普通员工）</option>
+      </select>
+      <button class="btn-metrics" id="btnMetrics" type="button">监控与审计</button>
+      <div id="healthBar" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="pill"><span class="dot"></span>连接中...</span>
+        <a class="docs-link" href="/docs" target="_blank">Swagger API ↗</a>
+      </div>
     </div>
   </header>
 
@@ -585,8 +709,16 @@
             <option value="研发规范">研发规范</option>
             <option value="通用">通用</option>
           </select>
+          <select id="uploadRoles" title="文档可见角色（RBAC）">
+            <option value="*">全员公开 (*)</option>
+            <option value="rd,ops,admin">研发/运维</option>
+            <option value="hr,finance,admin">行政/财务</option>
+            <option value="ops,admin">仅运维/安全</option>
+          </select>
+        </div>
+        <div class="upload-controls" style="margin-top:6px;">
           <label title="内容未变时也强制重建向量">
-            <input type="checkbox" id="uploadForce" /> 强制重建
+            <input type="checkbox" id="uploadForce" /> 强制重建向量
           </label>
         </div>
         <div class="upload-msg" id="uploadMsg"></div>
@@ -658,6 +790,37 @@
     </main>
   </div>
 
+  <div class="modal-backdrop" id="metricsModal">
+    <div class="modal">
+      <div class="modal-head">
+        <strong>可观测性监控与问答审计日志</strong>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <label style="font-size:12.5px;cursor:pointer;">
+            <input type="checkbox" id="onlyBadCases" /> 仅看 Bad Case（点踩/拒答）
+          </label>
+          <button class="btn-ghost" id="btnCloseModal" type="button">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="kpi-grid" id="kpiGrid"></div>
+        <table class="audit-table">
+          <thead>
+            <tr>
+              <th>Trace / 时间</th>
+              <th>角色</th>
+              <th>用户提问</th>
+              <th>检索模式</th>
+              <th>命中 / 拒答</th>
+              <th>耗时</th>
+              <th>反馈</th>
+            </tr>
+          </thead>
+          <tbody id="auditTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
   <script>
     const state = {
       history: [],
@@ -722,10 +885,11 @@
 
     async function loadDocuments() {
       try {
-        const res = await fetch("/api/documents");
+        const role = $("userRole").value;
+        const res = await fetch("/api/documents", { headers: { "X-User-Role": role } });
         const docs = await res.json();
         state.docs = docs;
-        $("docCount").textContent = `${docs.length} 份`;
+        $("docCount").textContent = `${docs.length} 份可见`;
 
         // Sync category filter options
         const filter = $("filterCategory");
@@ -737,10 +901,14 @@
 
         const list = $("docList");
         if (!docs.length) {
-          list.innerHTML = `<div style="color: var(--text-muted); font-size: 12.5px; text-align: center; padding: 24px 0;">暂无文档，请先上传或导入示例文档</div>`;
+          list.innerHTML = `<div style="color: var(--text-muted); font-size: 12.5px; text-align: center; padding: 24px 0;">当前角色暂无可见文档</div>`;
           return;
         }
-        list.innerHTML = docs.map((d) => `
+        list.innerHTML = docs.map((d) => {
+          const roles = d.allowed_roles || ["*"];
+          const isPub = roles.includes("*");
+          const roleText = isPub ? "全员公开" : `仅 ${roles.join(",")}`;
+          return `
           <div class="doc-item">
             <div class="doc-top">
               <div class="doc-name">${escapeHtml(d.filename)}</div>
@@ -748,10 +916,12 @@
             </div>
             <div class="doc-meta">
               <span class="cat-tag">${escapeHtml(d.category)}</span>
+              <span class="role-tag ${isPub ? "pub" : ""}">${escapeHtml(roleText)}</span>
               <span>${d.parent_count}P / ${d.child_count}C</span>
             </div>
           </div>
-        `).join("");
+        `;
+        }).join("");
 
         list.querySelectorAll(".btn-del").forEach((btn) => {
           btn.addEventListener("click", async () => {
@@ -773,6 +943,7 @@
       const fd = new FormData();
       fd.append("file", file);
       fd.append("category", $("uploadCategory").value);
+      fd.append("allowed_roles", $("uploadRoles").value);
       fd.append("force", $("uploadForce").checked ? "true" : "false");
       try {
         const res = await fetch("/api/documents/upload", { method: "POST", body: fd });
@@ -805,6 +976,7 @@
           <div class="meta-strip"><span class="badge mode">检索中...</span></div>
           <div class="answer-body"><p style="color: var(--text-muted);">正在检索知识库并生成回答...</p></div>
           <div class="citations-wrap" style="display: none;"></div>
+          <div class="fb-bar" style="display: none;"></div>
         </div>
       `;
       $("messages").appendChild(row);
@@ -872,6 +1044,7 @@
         query,
         history: state.history.slice(-6),
         category: $("filterCategory").value || null,
+        user_role: $("userRole").value,
         top_k: Math.max(1, Math.min(10, Number($("topK").value) || 5)),
         use_rerank: $("useRerank").checked,
         use_rewrite: $("useRewrite").checked,
@@ -880,7 +1053,10 @@
       try {
         const resp = await fetch("/api/chat/stream", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-User-Role": $("userRole").value,
+          },
           body: JSON.stringify(payload),
         });
         if (!resp.ok) {
@@ -913,6 +1089,7 @@
               $("messages").scrollTop = $("messages").scrollHeight;
             } else if (evt.type === "done") {
               renderMeta(row, lastMeta, evt.latency_ms, query);
+              renderFeedbackBar(row, evt.trace_id || lastMeta.trace_id);
             }
           }
         }
@@ -967,6 +1144,82 @@
     document.querySelectorAll(".sample-btn").forEach((btn) => {
       btn.addEventListener("click", () => sendQuery(btn.dataset.q));
     });
+
+    function renderFeedbackBar(row, traceId) {
+      if (!traceId) return;
+      const bar = row.querySelector(".fb-bar");
+      bar.style.display = "flex";
+      bar.innerHTML = `
+        <span>Trace: <code>${escapeHtml(traceId)}</code></span>
+        <div class="fb-btns">
+          <button class="fb-btn" data-rating="1" type="button">👍 有帮助</button>
+          <button class="fb-btn" data-rating="-1" type="button">👎 需改进</button>
+        </div>
+      `;
+      bar.querySelectorAll(".fb-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const rating = Number(btn.dataset.rating);
+          const res = await fetch("/api/feedback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ trace_id: traceId, rating }),
+          });
+          if (res.ok) {
+            bar.querySelectorAll(".fb-btn").forEach((b) => b.classList.remove("active-up", "active-down"));
+            btn.classList.add(rating === 1 ? "active-up" : "active-down");
+          }
+        });
+      });
+    }
+
+    async function openMetricsModal() {
+      $("metricsModal").classList.add("open");
+      await refreshMetrics();
+    }
+
+    async function refreshMetrics() {
+      const onlyBad = $("onlyBadCases").checked;
+      const [mRes, lRes] = await Promise.all([
+        fetch("/api/metrics"),
+        fetch(`/api/audit/logs?limit=30&only_bad_cases=${onlyBad}`),
+      ]);
+      const m = await mRes.json();
+      const logs = await lRes.json();
+
+      const satText = m.satisfaction_rate == null ? "-" : `${(m.satisfaction_rate * 100).toFixed(1)}%`;
+      $("kpiGrid").innerHTML = `
+        <div class="kpi-card"><div class="kpi-label">总问答次数</div><div class="kpi-val">${m.total_queries}</div></div>
+        <div class="kpi-card"><div class="kpi-label">拒答率</div><div class="kpi-val">${(m.refusal_rate * 100).toFixed(1)}%</div></div>
+        <div class="kpi-card"><div class="kpi-label">P50 / P95 延迟</div><div class="kpi-val">${m.p50_latency_ms} / ${m.p95_latency_ms}ms</div></div>
+        <div class="kpi-card"><div class="kpi-label">平均首字 TTFT</div><div class="kpi-val">${m.avg_ttft_ms} ms</div></div>
+        <div class="kpi-card"><div class="kpi-label">满意度 (👍${m.thumbs_up} / 👎${m.thumbs_down})</div><div class="kpi-val">${satText}</div></div>
+      `;
+
+      const tbody = $("auditTbody");
+      if (!logs.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:16px;">暂无审计记录</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = logs.map((r) => `
+        <tr>
+          <td><code>${escapeHtml(r.trace_id)}</code><br/><small style="color:var(--text-muted);">${escapeHtml(r.created_at.slice(5, 19))}</small></td>
+          <td><span class="cat-tag">${escapeHtml(r.user_role)}</span></td>
+          <td style="max-width:260px;">${escapeHtml(r.query)}</td>
+          <td>${escapeHtml(r.retrieval_mode)}</td>
+          <td>${r.refused ? '<span class="badge refused">拒答</span>' : escapeHtml(r.top1_file || "-")}</td>
+          <td>${r.latency_ms}ms</td>
+          <td>${r.feedback === 1 ? "👍" : r.feedback === -1 ? "👎" : "-"}</td>
+        </tr>
+      `).join("");
+    }
+
+    $("userRole").addEventListener("change", () => loadDocuments());
+    $("btnMetrics").addEventListener("click", openMetricsModal);
+    $("btnCloseModal").addEventListener("click", () => $("metricsModal").classList.remove("open"));
+    $("metricsModal").addEventListener("click", (e) => {
+      if (e.target === $("metricsModal")) $("metricsModal").classList.remove("open");
+    });
+    $("onlyBadCases").addEventListener("change", refreshMetrics);
 
     loadHealth();
     loadDocuments();

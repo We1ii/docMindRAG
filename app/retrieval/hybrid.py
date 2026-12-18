@@ -27,6 +27,7 @@ class HybridRetriever:
         query: str,
         top_k: int = 5,
         category: Optional[str] = None,
+        user_role: Optional[str] = None,
         use_vector: bool = True,
         use_bm25: bool = True,
         use_rerank: bool = True,
@@ -34,9 +35,9 @@ class HybridRetriever:
     ) -> tuple[list[RetrievedContext], str]:
         """
         返回 (contexts, retrieval_mode)。
-        支持通过 use_vector / use_bm25 / use_rerank 开关做消融实验。
+        支持 category / user_role 检索前过滤（Pre-filtering）以及 use_vector / use_bm25 / use_rerank 消融开关。
         """
-        children = self.doc_store.list_child_chunks(category=category)
+        children = self.doc_store.list_child_chunks(category=category, user_role=user_role)
         if not children:
             return [], "empty"
 
@@ -55,7 +56,12 @@ class HybridRetriever:
         if use_vector and is_embedding_enabled():
             try:
                 q_vec = embed_texts([query])[0]
-                raw_vec = self.vector_store.search(q_vec, top_k=recall_k, category=category)
+                raw_vec = self.vector_store.search(
+                    q_vec,
+                    top_k=recall_k,
+                    category=category,
+                    user_role=user_role,
+                )
                 vec_hits = [(cid, sc) for cid, sc in raw_vec if cid in by_id]
                 vec_active = bool(vec_hits)
             except Exception as e:

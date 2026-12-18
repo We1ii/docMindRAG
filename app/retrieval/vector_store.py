@@ -12,6 +12,7 @@ from qdrant_client.models import (
     Distance,
     FieldCondition,
     Filter,
+    MatchAny,
     MatchValue,
     PointStruct,
     VectorParams,
@@ -72,6 +73,7 @@ class VectorStore:
                     "section": c.section,
                     "page": c.page,
                     "category": c.category,
+                    "allowed_roles": c.allowed_roles,
                     "content": c.content,
                 },
             )
@@ -95,17 +97,22 @@ class VectorStore:
         query_vector: list[float],
         top_k: int = 20,
         category: Optional[str] = None,
+        user_role: Optional[str] = None,
     ) -> list[tuple[str, float]]:
-        """返回 [(chunk_id, cosine_score), ...]"""
+        """返回 [(chunk_id, cosine_score), ...]，支持 category 与 RBAC 角色检索前过滤（Pre-filtering）"""
         client = self._get_client()
         if not self._collection_exists(client):
             return []
 
-        q_filter = None
+        must_conds = []
         if category:
-            q_filter = Filter(
-                must=[FieldCondition(key="category", match=MatchValue(value=category))]
+            must_conds.append(FieldCondition(key="category", match=MatchValue(value=category)))
+        if user_role and user_role.strip().lower() != "admin":
+            role = user_role.strip().lower()
+            must_conds.append(
+                FieldCondition(key="allowed_roles", match=MatchAny(any=["*", role]))
             )
+        q_filter = Filter(must=must_conds) if must_conds else None
 
         # 兼容 qdrant-client >=1.10 的 query_points 与旧版 search
         if hasattr(client, "query_points"):

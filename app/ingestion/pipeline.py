@@ -9,7 +9,7 @@ from app.ingestion.parser import parse_bytes
 from app.retrieval.embeddings import embed_texts, is_embedding_enabled
 from app.retrieval.vector_store import VectorStore
 from app.schemas import IngestResponse
-from app.store.doc_store import DocStore
+from app.store.doc_store import DocStore, normalize_roles
 
 logger = logging.getLogger("docmind.ingestion")
 
@@ -28,12 +28,20 @@ class IngestionPipeline:
         filename: str,
         data: bytes,
         category: str = "通用",
+        allowed_roles: Optional[list[str] | str] = None,
         force: bool = False,
     ) -> IngestResponse:
         digest = compute_sha256(data)
+        roles = normalize_roles(allowed_roles)
         existing = self.doc_store.get_document_by_filename(filename)
 
-        if existing and existing.sha256 == digest and not force:
+        if (
+            existing
+            and existing.sha256 == digest
+            and existing.category == category
+            and existing.allowed_roles == roles
+            and not force
+        ):
             return IngestResponse(
                 status="skipped_unchanged",
                 doc_id=existing.doc_id,
@@ -41,6 +49,7 @@ class IngestionPipeline:
                 parent_chunks=existing.parent_count,
                 child_chunks=existing.child_count,
                 vector_indexed=is_embedding_enabled(),
+                allowed_roles=existing.allowed_roles,
             )
 
         is_update = existing is not None
@@ -54,6 +63,7 @@ class IngestionPipeline:
             filename=filename,
             sections=sections,
             category=category,
+            allowed_roles=roles,
         )
 
         # 增量更新：先清向量库中旧文档切块，再写新库
@@ -67,6 +77,7 @@ class IngestionPipeline:
             sha256=digest,
             parents=parents,
             children=children,
+            allowed_roles=roles,
         )
 
         vector_indexed = False
@@ -85,6 +96,7 @@ class IngestionPipeline:
             parent_chunks=len(parents),
             child_chunks=len(children),
             vector_indexed=vector_indexed,
+            allowed_roles=roles,
         )
 
     def delete_document(self, doc_id: str) -> bool:

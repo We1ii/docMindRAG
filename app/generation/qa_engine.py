@@ -6,12 +6,14 @@
 """
 import json
 import time
-from typing import Iterator
+import uuid
+from typing import Iterator, Optional
 
 from app.config import get_settings
 from app.generation.query_rewrite import rewrite_query
 from app.retrieval.hybrid import HybridRetriever
 from app.schemas import ChatRequest, ChatResponse, Citation, RetrievedContext
+from app.store.audit_store import AuditStore
 
 REFUSAL_MESSAGE = "抱歉，当前知识库中未检索到足够相关的权威文档，无法确定答案，建议补充相关文档或更换关键词重试。"
 
@@ -57,9 +59,49 @@ def _should_refuse(contexts: list[RetrievedContext]) -> bool:
 
 
 class QAEngine:
-    def __init__(self, retriever: HybridRetriever, llm_client=None):
+    def __init__(
+        self,
+        retriever: HybridRetriever,
+        llm_client=None,
+        audit_store: Optional[AuditStore] = None,
+    ):
         self.retriever = retriever
         self._llm_client = llm_client
+        self.audit_store = audit_store
+
+    def _record_audit(
+        self,
+        *,
+        trace_id: str,
+        req: ChatRequest,
+        rewritten: str,
+        contexts: list[RetrievedContext],
+        mode: str,
+        refused: bool,
+        ttft_ms: Optional[int],
+        latency_ms: int,
+    ) -> None:
+        if self.audit_store is None:
+            return
+        top = contexts[0] if contexts else None
+        try:
+            self.audit_store.record(
+                trace_id=trace_id,
+                user_role=req.user_role or "admin",
+                query=req.query,
+                rewritten_query=rewritten,
+                category=req.category,
+                retrieval_mode=mode,
+                refused=refused,
+                top1_file=top.filename if top else None,
+                top1_score=round(top.score, 4) if top else None,
+                citation_count=0 if refused else len(contexts),
+                ttft_ms=ttft_ms,
+                latency_ms=latency_ms,
+            )
+        except Exception:
+            # 审计落盘异常绝不影响主问答链路
+            pass
 
     def _get_client(self):
         if self._llm_client is not None:
@@ -85,6 +127,7 @@ class QAEngine:
             rewritten,
             top_k=req.top_k,
             category=req.category,
+            user_role=req.user_role,
             use_rerank=req.use_rerank,
         )
         refused = _should_refuse(contexts)
@@ -103,15 +146,28 @@ class QAEngine:
 
     def answer(self, req: ChatRequest) -> ChatResponse:
         t0 = time.time()
+        trace_id = f"tr_{uuid.uuid4().hex[:12]}"
         rewritten, contexts, mode, refused = self._prepare(req)
         if refused:
+            latency_ms = int((time.time() - t0) * 1000)
+            self._record_audit(
+                trace_id=trace_id,
+                req=req,
+                rewritten=rewritten,
+                contexts=contexts,
+                mode=mode,
+                refused=True,
+                ttft_ms=latency_ms,
+                latency_ms=latency_ms,
+            )
             return ChatResponse(
+                trace_id=trace_id,
                 answer=REFUSAL_MESSAGE,
                 rewritten_query=rewritten,
                 refused=True,
                 retrieval_mode=mode,
                 citations=[],
-                latency_ms=int((time.time() - t0) * 1000),
+                latency_ms=latency_ms,
             )
 
         client = self._get_client()
@@ -122,24 +178,38 @@ class QAEngine:
             temperature=0.2,
         )
         text = (resp.choices[0].message.content or "").strip()
+        latency_ms = int((time.time() - t0) * 1000)
+        self._record_audit(
+            trace_id=trace_id,
+            req=req,
+            rewritten=rewritten,
+            contexts=contexts,
+            mode=mode,
+            refused=False,
+            ttft_ms=latency_ms,
+            latency_ms=latency_ms,
+        )
         return ChatResponse(
+            trace_id=trace_id,
             answer=text,
             rewritten_query=rewritten,
             refused=False,
             retrieval_mode=mode,
             citations=_to_citations(contexts),
-            latency_ms=int((time.time() - t0) * 1000),
+            latency_ms=latency_ms,
         )
 
     def stream_answer(self, req: ChatRequest) -> Iterator[str]:
         """SSE 事件流生成器：依次输出 meta、delta、done"""
         t0 = time.time()
+        trace_id = f"tr_{uuid.uuid4().hex[:12]}"
         rewritten, contexts, mode, refused = self._prepare(req)
         citations = [] if refused else [c.model_dump() for c in _to_citations(contexts)]
 
         yield "data: " + json.dumps(
             {
                 "type": "meta",
+                "trace_id": trace_id,
                 "rewritten_query": rewritten,
                 "retrieval_mode": mode,
                 "refused": refused,
@@ -149,8 +219,19 @@ class QAEngine:
         ) + "\n\n"
 
         if refused:
+            latency_ms = int((time.time() - t0) * 1000)
+            self._record_audit(
+                trace_id=trace_id,
+                req=req,
+                rewritten=rewritten,
+                contexts=contexts,
+                mode=mode,
+                refused=True,
+                ttft_ms=latency_ms,
+                latency_ms=latency_ms,
+            )
             yield "data: " + json.dumps({"type": "delta", "content": REFUSAL_MESSAGE}, ensure_ascii=False) + "\n\n"
-            yield "data: " + json.dumps({"type": "done", "latency_ms": int((time.time() - t0) * 1000)}) + "\n\n"
+            yield "data: " + json.dumps({"type": "done", "trace_id": trace_id, "latency_ms": latency_ms}) + "\n\n"
             return
 
         client = self._get_client()
@@ -161,6 +242,7 @@ class QAEngine:
             temperature=0.2,
             stream=True,
         )
+        ttft_ms: Optional[int] = None
         for chunk in stream:
             choices = getattr(chunk, "choices", None) or []
             if not choices:
@@ -168,6 +250,21 @@ class QAEngine:
             delta = getattr(choices[0], "delta", None)
             piece = getattr(delta, "content", None) if delta else None
             if piece:
+                if ttft_ms is None:
+                    ttft_ms = int((time.time() - t0) * 1000)
                 yield "data: " + json.dumps({"type": "delta", "content": piece}, ensure_ascii=False) + "\n\n"
 
-        yield "data: " + json.dumps({"type": "done", "latency_ms": int((time.time() - t0) * 1000)}) + "\n\n"
+        latency_ms = int((time.time() - t0) * 1000)
+        self._record_audit(
+            trace_id=trace_id,
+            req=req,
+            rewritten=rewritten,
+            contexts=contexts,
+            mode=mode,
+            refused=False,
+            ttft_ms=ttft_ms or latency_ms,
+            latency_ms=latency_ms,
+        )
+        yield "data: " + json.dumps(
+            {"type": "done", "trace_id": trace_id, "ttft_ms": ttft_ms or latency_ms, "latency_ms": latency_ms}
+        ) + "\n\n"

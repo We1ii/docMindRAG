@@ -95,3 +95,79 @@ def test_fastapi_upload_chat_refusal_stream_and_delete(tmp_path, monkeypatch):
     finally:
         app.dependency_overrides.clear()
         vec_store.close()
+
+
+def test_rbac_prefiltering_and_audit_feedback_metrics(tmp_path, monkeypatch):
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("RERANK_MODEL", raising=False)
+
+    doc_store = DocStore(db_path=str(tmp_path / "docmind.db"))
+    vec_store = VectorStore(url="", path=str(tmp_path / "qdrant"))
+    svc = ServiceContainer(doc_store, vec_store, llm_client=_FakeLLM())
+    app.dependency_overrides[get_services] = lambda: svc
+
+    try:
+        with TestClient(app) as client:
+            # 上传全员公开文档 + 仅 ops/admin 可见机密文档
+            r_pub = client.post(
+                "/api/documents/upload",
+                files={"file": ("public_travel.md", "# 差旅\n\n北京出差住宿上限 550 元。".encode("utf-8"))},
+                data={"category": "行政制度", "allowed_roles": "*"},
+            )
+            assert r_pub.status_code == 200
+            r_sec = client.post(
+                "/api/documents/upload",
+                files={"file": ("secret_prod.md", "# 生产机密\n\n堡垒机动态口令每 30 秒刷新一次。".encode("utf-8"))},
+                data={"category": "运维SOP", "allowed_roles": "ops,admin"},
+            )
+            assert r_sec.status_code == 200
+            assert r_sec.json()["allowed_roles"] == ["ops", "admin"]
+
+            # 1) 文档列表按角色隔离
+            emp_docs = client.get("/api/documents", headers={"X-User-Role": "employee"}).json()
+            assert [d["filename"] for d in emp_docs] == ["public_travel.md"]
+            ops_docs = client.get("/api/documents", headers={"X-User-Role": "ops"}).json()
+            assert len(ops_docs) == 2
+
+            # 2) 普通员工检索机密内容 -> Pre-filtering 拦截，直接拒答无泄露
+            emp_chat = client.post(
+                "/api/chat",
+                headers={"X-User-Role": "employee"},
+                json={"query": "堡垒机动态口令多久刷新一次？", "use_rewrite": False},
+            ).json()
+            assert emp_chat["refused"] is True
+            assert emp_chat["citations"] == []
+            assert emp_chat["trace_id"].startswith("tr_")
+
+            # 3) ops 角色检索机密内容 -> 正常命中
+            ops_chat = client.post(
+                "/api/chat",
+                headers={"X-User-Role": "ops"},
+                json={"query": "堡垒机动态口令多久刷新一次？", "use_rewrite": False},
+            ).json()
+            assert ops_chat["refused"] is False
+            assert any(c["filename"] == "secret_prod.md" for c in ops_chat["citations"])
+
+            # 4) 提交 👍 / 👎 反馈并校验可观测指标与 Bad Case 审计日志
+            fb_up = client.post("/api/feedback", json={"trace_id": ops_chat["trace_id"], "rating": 1})
+            assert fb_up.status_code == 200
+            fb_down = client.post(
+                "/api/feedback",
+                json={"trace_id": emp_chat["trace_id"], "rating": -1, "comment": "需要权限说明"},
+            )
+            assert fb_down.status_code == 200
+
+            metrics = client.get("/api/metrics").json()
+            assert metrics["total_queries"] == 2
+            assert metrics["refused_count"] == 1
+            assert metrics["thumbs_up"] == 1
+            assert metrics["thumbs_down"] == 1
+            assert metrics["satisfaction_rate"] == 0.5
+
+            bad_logs = client.get("/api/audit/logs?only_bad_cases=true").json()
+            assert len(bad_logs) == 1
+            assert bad_logs[0]["trace_id"] == emp_chat["trace_id"]
+            assert bad_logs[0]["feedback"] == -1
+    finally:
+        app.dependency_overrides.clear()
+        vec_store.close()

@@ -19,6 +19,7 @@ class ParentChunk(BaseModel):
     page: Optional[int] = None
     content: str
     category: str = "通用"
+    allowed_roles: list[str] = Field(default_factory=lambda: ["*"])
 
 
 class ChildChunk(BaseModel):
@@ -31,6 +32,7 @@ class ChildChunk(BaseModel):
     page: Optional[int] = None
     content: str
     category: str = "通用"
+    allowed_roles: list[str] = Field(default_factory=lambda: ["*"])
 
 
 class DocumentInfo(BaseModel):
@@ -41,6 +43,7 @@ class DocumentInfo(BaseModel):
     parent_count: int
     child_count: int
     updated_at: str
+    allowed_roles: list[str] = Field(default_factory=lambda: ["*"])
 
 
 class IngestResponse(BaseModel):
@@ -50,6 +53,7 @@ class IngestResponse(BaseModel):
     parent_chunks: int
     child_chunks: int
     vector_indexed: bool
+    allowed_roles: list[str] = Field(default_factory=lambda: ["*"])
 
 
 class RetrievedContext(BaseModel):
@@ -87,6 +91,7 @@ class ChatRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=2000)
     history: list[ChatMessage] = Field(default_factory=list)
     category: Optional[str] = Field(None, description="可选：按知识库分类过滤")
+    user_role: Optional[str] = Field(None, description="用户角色（用于 RBAC 检索前权限过滤，如 employee/rd/ops/hr/finance/admin）")
     top_k: int = Field(5, ge=1, le=20)
     use_rewrite: bool = Field(True, description="是否开启多轮指代消解/Query改写")
     use_rerank: bool = Field(True, description="是否开启 Cross-Encoder 精排")
@@ -102,9 +107,49 @@ class Citation(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    trace_id: str = ""
     answer: str
     rewritten_query: str
     refused: bool = False
     retrieval_mode: str
     citations: list[Citation] = Field(default_factory=list)
     latency_ms: int
+
+
+class FeedbackRequest(BaseModel):
+    trace_id: str = Field(..., min_length=4, max_length=64)
+    rating: Literal[1, -1]
+    comment: str = Field("", max_length=500)
+
+
+class AuditLogEntry(BaseModel):
+    trace_id: str
+    created_at: str
+    user_role: str
+    query: str
+    rewritten_query: str
+    category: Optional[str] = None
+    retrieval_mode: str
+    refused: bool
+    top1_file: Optional[str] = None
+    top1_score: Optional[float] = None
+    citation_count: int
+    ttft_ms: Optional[int] = None
+    latency_ms: int
+    feedback: Optional[int] = None
+    feedback_comment: str = ""
+
+
+class MetricsResponse(BaseModel):
+    total_queries: int
+    refused_count: int
+    refusal_rate: float
+    p50_latency_ms: float
+    p95_latency_ms: float
+    avg_ttft_ms: float
+    feedback_total: int
+    thumbs_up: int
+    thumbs_down: int
+    satisfaction_rate: Optional[float] = None
+    mode_distribution: dict[str, int] = Field(default_factory=dict)
+    role_distribution: dict[str, int] = Field(default_factory=dict)

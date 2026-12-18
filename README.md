@@ -32,6 +32,8 @@ LLM 可信生成（同步 / SSE 流式）+ 严格出处引用 [文件名#章节/
 - **增量更新与哈希去重**：基于 SHA-256 自动跳过未变更文件；文档修订重新上传时先清旧向量再重建，杜绝脏切片残留。
 - **两阶段混合检索 + 优雅降级**：支持 Qdrant Server（Docker）与 Qdrant 本地嵌入式存储双模式；Embedding / Reranker 未配置或异常时自动平滑降级，主流程零中断。
 - **可信引用与拒答门控**：低置信度自动拒答（防幻觉），高置信度强制附带 `[文件名#章节]` 溯源引用。
+- **RBAC 文档级权限隔离（Pre-filtering）**：文档支持角色访问控制（`allowed_roles`），在 SQLite BM25 与 Qdrant 向量检索阶段强制执行**检索前过滤**，杜绝跨角色机密信息泄露。
+- **全链路可观测性与反馈闭环**：每次问答自动分配 `trace_id` 并落盘审计日志（角色、检索模式、拒答状态、TTFT 与总耗时），配合前端 👍/👎 反馈与 `/api/metrics`、`/api/audit/logs` 监控面板形成 Bad Case 收集闭环。
 - **RAG 消融与防幻觉评测**：内置 **10 份跨领域企业文档**与 **48 题分级评测集**（精确专词 / 口语转述 / 跨文档强干扰 / 域外与擦边拒答），支持 `bm25` / `vector` / `hybrid` / `hybrid+rerank` 四路消融对比与拒答门控评估。
 
 ## 消融评测结果（10 文档 / 48 题，Top-K=5）
@@ -72,11 +74,12 @@ uvicorn app.main:app --reload --port 8000
 访问 Swagger API 文档：`http://localhost:8000/docs`
 
 核心接口：
+- `GET /` — 内置单页 Web UI（支持角色切换、拖拽上传、SSE 流式问答、引用溯源卡片与监控审计面板）
 - `GET /health` — 健康检查与检索通道状态
-- `POST /api/documents/upload` — 上传并索引 `.md` / `.pdf` / `.txt` 文档
-- `GET /api/documents` / `DELETE /api/documents/{doc_id}` — 文档管理与级联删除
-- `POST /api/chat` — 同步问答（返回回答、改写后 Query、引用列表、是否拒答）
-- `POST /api/chat/stream` — SSE 流式问答
+- `POST /api/documents/upload` — 上传并索引 `.md` / `.pdf` / `.txt` 文档（支持分类与 `allowed_roles` RBAC 权限配置）
+- `GET /api/documents` / `DELETE /api/documents/{doc_id}` — 按 `X-User-Role` 隔离的文档管理与级联删除
+- `POST /api/chat` / `POST /api/chat/stream` — 同步与 SSE 流式问答（返回 `trace_id`、改写 Query、引用列表、是否拒答）
+- `POST /api/feedback` / `GET /api/metrics` / `GET /api/audit/logs` — 用户 👍/👎 反馈、P50/P95 延迟与拒答率指标、Bad Case 审计查询
 
 ### 4. 运行单元测试与 RAG 消融评测
 

@@ -67,12 +67,14 @@ def build_parent_child_chunks(
     filename: str,
     sections: list[Section],
     category: str = "通用",
+    allowed_roles: list[str] | None = None,
     parent_size: int = 800,
     parent_overlap: int = 80,
     child_size: int = 220,
     child_overlap: int = 40,
 ) -> tuple[list[ParentChunk], list[ChildChunk]]:
     """将解析后的 Section 列表切分为 (parents, children)"""
+    roles = list(allowed_roles) if allowed_roles else ["*"]
     parents: list[ParentChunk] = []
     children: list[ChildChunk] = []
     p_idx = 0
@@ -93,6 +95,7 @@ def build_parent_child_chunks(
                     section=sec.title,
                     page=sec.page,
                     category=category,
+                    allowed_roles=roles,
                     content=full_parent,
                 )
             )
@@ -111,6 +114,7 @@ def build_parent_child_chunks(
                         section=sec.title,
                         page=sec.page,
                         category=category,
+                        allowed_roles=roles,
                         content=child_body,
                     )
                 )
