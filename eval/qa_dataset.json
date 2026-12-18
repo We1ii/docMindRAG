@@ -1,0 +1,99 @@
+{
+  "_doc": "RAG 评测集：包含可回答正样本（expect_file + expect_keywords）与知识库未收录的拒答负样本（expect_refuse: true）。",
+  "cases": [
+    {
+      "id": "travel_hotel_tier1",
+      "query": "普通员工去北京出差，每晚住宿费上限是多少？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["550"]
+    },
+    {
+      "id": "travel_hotel_tier2_mgr",
+      "query": "经理级别去杭州出差，住宿标准是多少钱一晚？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["650"]
+    },
+    {
+      "id": "travel_meal_subsidy",
+      "query": "出差餐补每天多少钱？如果会议主办方包饭呢？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["100", "50"]
+    },
+    {
+      "id": "travel_flight_rule",
+      "query": "什么情况下出差可以申请坐飞机经济舱？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["4 小时", "6 小时"]
+    },
+    {
+      "id": "travel_reimburse_deadline",
+      "query": "出差结束后多久以内必须提交报销单？财务每月几号打款？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["15", "10", "25"]
+    },
+    {
+      "id": "travel_approval_5000",
+      "query": "单笔差旅报销超过5000元需要谁额外复核？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["财务总监"]
+    },
+    {
+      "id": "ops_p0_sla",
+      "query": "P0级故障的响应 SLA 和恢复目标分别是多久？",
+      "expect_file": "02_研发运维SOP与故障应急手册.md",
+      "expect_keywords": ["5 分钟", "30 分钟"]
+    },
+    {
+      "id": "ops_502_rollback",
+      "query": "线上刚发布后接口 502 暴增，第一步止血回滚命令是什么？",
+      "expect_file": "02_研发运维SOP与故障应急手册.md",
+      "expect_keywords": ["kubectl rollout undo"]
+    },
+    {
+      "id": "ops_redis_bigkey",
+      "query": "Redis 内存告警超过 85% 时，为什么不能用 KEYS *，应该怎么排查大 Key？",
+      "expect_file": "02_研发运维SOP与故障应急手册.md",
+      "expect_keywords": ["SCAN", "--bigkeys"]
+    },
+    {
+      "id": "ops_postmortem_time",
+      "query": "P1 故障恢复后需要在多少小时内完成复盘文档？",
+      "expect_file": "02_研发运维SOP与故障应急手册.md",
+      "expect_keywords": ["48"]
+    },
+    {
+      "id": "sec_release_window",
+      "query": "常规生产发布窗口是每周几的几点？周五下午能发版吗？",
+      "expect_file": "03_研发安全与代码发布规范.md",
+      "expect_keywords": ["周二", "周四", "14:00", "17:00"]
+    },
+    {
+      "id": "sec_canary_steps",
+      "query": "生产发布的灰度放量节奏是怎么安排的？",
+      "expect_file": "03_研发安全与代码发布规范.md",
+      "expect_keywords": ["20%", "100%"]
+    },
+    {
+      "id": "sec_key_leak",
+      "query": "如果把 API Key 误提交到 Git 历史里了，只做 git revert 够吗？",
+      "expect_file": "03_研发安全与代码发布规范.md",
+      "expect_keywords": ["轮换", "吊销"]
+    },
+    {
+      "id": "sec_core_review",
+      "query": "核心支付模块代码合并需要几个人 Approve？",
+      "expect_file": "03_研发安全与代码发布规范.md",
+      "expect_keywords": ["2"]
+    },
+    {
+      "id": "refuse_stock_option",
+      "query": "公司员工期权的行权归属期和回购价格是怎么规定的？",
+      "expect_refuse": true
+    },
+    {
+      "id": "refuse_gym_welfare",
+      "query": "公司总部健身房的开放时间和淋浴间预约流程是什么？",
+      "expect_refuse": true
+    }
+  ]
+}

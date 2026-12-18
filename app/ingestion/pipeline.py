@@ -1,0 +1,92 @@
+"""文档入库流水线：SHA-256 哈希去重 → 解析 → Parent-Child 切块 → SQLite + 向量库同步"""
+import hashlib
+import logging
+import uuid
+from typing import Optional
+
+from app.ingestion.chunker import build_parent_child_chunks
+from app.ingestion.parser import parse_bytes
+from app.retrieval.embeddings import embed_texts, is_embedding_enabled
+from app.retrieval.vector_store import VectorStore
+from app.schemas import IngestResponse
+from app.store.doc_store import DocStore
+
+logger = logging.getLogger("docmind.ingestion")
+
+
+def compute_sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class IngestionPipeline:
+    def __init__(self, doc_store: DocStore, vector_store: VectorStore):
+        self.doc_store = doc_store
+        self.vector_store = vector_store
+
+    def ingest_bytes(
+        self,
+        filename: str,
+        data: bytes,
+        category: str = "通用",
+        force: bool = False,
+    ) -> IngestResponse:
+        digest = compute_sha256(data)
+        existing = self.doc_store.get_document_by_filename(filename)
+
+        if existing and existing.sha256 == digest and not force:
+            return IngestResponse(
+                status="skipped_unchanged",
+                doc_id=existing.doc_id,
+                filename=filename,
+                parent_chunks=existing.parent_count,
+                child_chunks=existing.child_count,
+                vector_indexed=is_embedding_enabled(),
+            )
+
+        is_update = existing is not None
+        doc_id = existing.doc_id if existing else str(
+            uuid.uuid5(uuid.NAMESPACE_URL, f"doc:{filename}")
+        )
+
+        sections = parse_bytes(filename, data)
+        parents, children = build_parent_child_chunks(
+            doc_id=doc_id,
+            filename=filename,
+            sections=sections,
+            category=category,
+        )
+
+        # 增量更新：先清向量库中旧文档切块，再写新库
+        if is_update:
+            self.vector_store.delete_by_doc_id(doc_id)
+
+        self.doc_store.save_document(
+            doc_id=doc_id,
+            filename=filename,
+            category=category,
+            sha256=digest,
+            parents=parents,
+            children=children,
+        )
+
+        vector_indexed = False
+        if children and is_embedding_enabled():
+            try:
+                vectors = embed_texts([c.content for c in children])
+                self.vector_store.upsert_chunks(children, vectors)
+                vector_indexed = True
+            except Exception as e:
+                logger.warning("向量索引写入失败，已保留 BM25 索引（可稍后重建）: %s", e)
+
+        return IngestResponse(
+            status="updated" if is_update else "indexed",
+            doc_id=doc_id,
+            filename=filename,
+            parent_chunks=len(parents),
+            child_chunks=len(children),
+            vector_indexed=vector_indexed,
+        )
+
+    def delete_document(self, doc_id: str) -> bool:
+        self.vector_store.delete_by_doc_id(doc_id)
+        return self.doc_store.delete_document(doc_id)

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""一键导入 data/sample_docs/ 示例知识库（幂等，重复运行自动跳过未变更文件）"""
+import argparse
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from app.ingestion.pipeline import IngestionPipeline  # noqa: E402
+from app.retrieval.vector_store import VectorStore  # noqa: E402
+from app.store.doc_store import DocStore  # noqa: E402
+
+SAMPLE_DIR = os.path.join(ROOT, "data", "sample_docs")
+
+CATEGORY_MAP = {
+    "01_差旅与报销管理制度.md": "行政制度",
+    "02_研发运维SOP与故障应急手册.md": "运维SOP",
+    "03_研发安全与代码发布规范.md": "研发规范",
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="导入示例企业知识库")
+    parser.add_argument("--force", action="store_true", help="强制重新解析并重建向量索引")
+    args = parser.parse_args()
+
+    doc_store = DocStore()
+    vec_store = VectorStore()
+    pipeline = IngestionPipeline(doc_store, vec_store)
+
+    files = sorted(f for f in os.listdir(SAMPLE_DIR) if f.endswith((".md", ".txt", ".pdf")))
+    for fname in files:
+        path = os.path.join(SAMPLE_DIR, fname)
+        with open(path, "rb") as f:
+            raw = f.read()
+        cat = CATEGORY_MAP.get(fname, "通用")
+        res = pipeline.ingest_bytes(fname, raw, category=cat, force=args.force)
+        print(
+            f"[{res.status}] {res.filename} ({cat}) -> "
+            f"{res.parent_chunks} parents / {res.child_chunks} children | vector={res.vector_indexed}"
+        )
+    vec_store.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,13 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+data/docmind.db
+data/qdrant/
+data/vectors.db
+logs/
+eval/report.json
+.idea/
+.vscode/

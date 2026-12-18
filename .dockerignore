@@ -1,0 +1,11 @@
+.git
+.env
+.idea
+.vscode
+.pytest_cache
+__pycache__
+*.pyc
+data/docmind.db
+data/qdrant
+data/vectors.db
+logs

@@ -1,0 +1,95 @@
+"""DocMindRAG FastAPI 服务入口"""
+from functools import lru_cache
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+
+from app.config import get_settings
+from app.generation.qa_engine import QAEngine
+from app.ingestion.pipeline import IngestionPipeline
+from app.retrieval.embeddings import is_embedding_enabled
+from app.retrieval.hybrid import HybridRetriever
+from app.retrieval.reranker import is_rerank_enabled
+from app.retrieval.vector_store import VectorStore
+from app.schemas import ChatRequest, ChatResponse, DocumentInfo, IngestResponse
+from app.store.doc_store import DocStore
+
+app = FastAPI(
+    title="DocMindRAG — 企业级文档知识库问答 API",
+    description="支持 Parent-Child 父子切块、Qdrant + BM25 + RRF + Cross-Encoder 两阶段检索、Query 改写与严格出处引用。",
+    version="1.0.0",
+)
+
+
+class ServiceContainer:
+    def __init__(self, doc_store: DocStore, vector_store: VectorStore, llm_client=None):
+        self.doc_store = doc_store
+        self.vector_store = vector_store
+        self.pipeline = IngestionPipeline(doc_store, vector_store)
+        self.retriever = HybridRetriever(doc_store, vector_store)
+        self.qa_engine = QAEngine(self.retriever, llm_client=llm_client)
+
+
+@lru_cache(maxsize=1)
+def get_services() -> ServiceContainer:
+    return ServiceContainer(DocStore(), VectorStore())
+
+
+@app.get("/health")
+def health(svc: ServiceContainer = Depends(get_services)):
+    s = get_settings()
+    return {
+        "status": "ok",
+        "documents": len(svc.doc_store.list_documents()),
+        "embedding_enabled": is_embedding_enabled(),
+        "rerank_enabled": is_rerank_enabled(),
+        "qdrant_mode": "server" if s.qdrant_url else "local_embedded",
+    }
+
+
+@app.get("/api/documents", response_model=list[DocumentInfo])
+def list_documents(svc: ServiceContainer = Depends(get_services)):
+    return svc.doc_store.list_documents()
+
+
+@app.post("/api/documents/upload", response_model=IngestResponse)
+async def upload_document(
+    file: UploadFile = File(...),
+    category: str = Form("通用"),
+    force: bool = Form(False),
+    svc: ServiceContainer = Depends(get_services),
+):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="文件名不能为空")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    try:
+        return svc.pipeline.ingest_bytes(file.filename, raw, category=category, force=force)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/documents/{doc_id}")
+def delete_document(doc_id: str, svc: ServiceContainer = Depends(get_services)):
+    deleted = svc.pipeline.delete_document(doc_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"未找到文档: {doc_id}")
+    return {"status": "deleted", "doc_id": doc_id}
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+def chat(req: ChatRequest, svc: ServiceContainer = Depends(get_services)):
+    try:
+        return svc.qa_engine.answer(req)
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/chat/stream")
+def chat_stream(req: ChatRequest, svc: ServiceContainer = Depends(get_services)):
+    return StreamingResponse(
+        svc.qa_engine.stream_answer(req),
+        media_type="text/event-stream",
+    )
