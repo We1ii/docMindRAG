@@ -1,7 +1,9 @@
 """DocMindRAG FastAPI 服务入口"""
+import os
 from functools import lru_cache
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.generation.qa_engine import QAEngine
@@ -18,6 +20,18 @@ app = FastAPI(
     description="支持 Parent-Child 父子切块、Qdrant + BM25 + RRF + Cross-Encoder 两阶段检索、Query 改写与严格出处引用。",
     version="1.0.0",
 )
+
+_STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+if os.path.isdir(_STATIC_DIR):
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    index_path = os.path.join(_STATIC_DIR, "index.html")
+    if not os.path.isfile(index_path):
+        raise HTTPException(status_code=404, detail="Web UI 未找到")
+    return FileResponse(index_path)
 
 
 class ServiceContainer:

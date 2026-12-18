@@ -68,7 +68,8 @@ python scripts/ingest_samples.py
 uvicorn app.main:app --reload --port 8000
 ```
 
-访问交互式 API 文档：`http://localhost:8000/docs`
+访问交互式 Web UI：`http://localhost:8000`（支持文档拖拽上传/删除、多轮 SSE 流式问答、引用溯源卡片展开及 Rerank / Query 改写实时开关）
+访问 Swagger API 文档：`http://localhost:8000/docs`
 
 核心接口：
 - `GET /health` — 健康检查与检索通道状态

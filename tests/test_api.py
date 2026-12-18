@@ -39,6 +39,11 @@ def test_fastapi_upload_chat_refusal_stream_and_delete(tmp_path, monkeypatch):
 
     try:
         with TestClient(app) as client:
+            # 0) 极简 Web UI 首页
+            ui = client.get("/")
+            assert ui.status_code == 200
+            assert "DocMindRAG" in ui.text
+
             # 1) 健康检查
             h = client.get("/health")
             assert h.status_code == 200
