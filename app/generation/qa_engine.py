@@ -68,7 +68,12 @@ class QAEngine:
         if not s.llm_api_key:
             raise RuntimeError("未配置 LLM_API_KEY，请在 .env 中配置后重试")
         from openai import OpenAI
-        return OpenAI(api_key=s.llm_api_key, base_url=s.llm_base_url or None)
+        return OpenAI(
+            api_key=s.llm_api_key,
+            base_url=s.llm_base_url or None,
+            timeout=45.0,
+            max_retries=1,
+        )
 
     def _prepare(self, req: ChatRequest):
         rewritten = (

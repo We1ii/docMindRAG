@@ -19,7 +19,12 @@ def embed_texts(texts: list[str], retries: int = 3) -> list[list[float]]:
 
     from openai import OpenAI
 
-    client = OpenAI(api_key=s.embedding_api_key, base_url=s.embedding_base_url or None)
+    client = OpenAI(
+        api_key=s.embedding_api_key,
+        base_url=s.embedding_base_url or None,
+        timeout=25.0,
+        max_retries=1,
+    )
     vectors: list[list[float]] = []
 
     for i in range(0, len(texts), _BATCH_SIZE):

@@ -1,98 +1,330 @@
 {
-  "_doc": "RAG 评测集：包含可回答正样本（expect_file + expect_keywords）与知识库未收录的拒答负样本（expect_refuse: true）。",
+  "_doc": "DocMindRAG 48 题分级消融评测集：覆盖精确专词(exact_code)、口语转述(colloquial)、跨文档强干扰(confusable)、标准事实(standard)以及域外/擦边拒答负样本(refuse_ood / refuse_boundary)。",
   "cases": [
     {
-      "id": "travel_hotel_tier1",
-      "query": "普通员工去北京出差，每晚住宿费上限是多少？",
-      "expect_file": "01_差旅与报销管理制度.md",
-      "expect_keywords": ["550"]
+      "id": "code_pay_5003",
+      "category": "exact_code",
+      "query": "接口返回 ERR_PAY_5003 时调用方能不能立刻重试扣款？正确处理流程是什么？",
+      "expect_file": "08_微服务接口规范与全局错误码手册.md",
+      "expect_keywords": ["ERR_PAY_5003", "轮询查单"]
     },
     {
-      "id": "travel_hotel_tier2_mgr",
-      "query": "经理级别去杭州出差，住宿标准是多少钱一晚？",
-      "expect_file": "01_差旅与报销管理制度.md",
-      "expect_keywords": ["650"]
+      "id": "code_auth_4012",
+      "category": "exact_code",
+      "query": "前端收到错误码 ERR_AUTH_4012 应该静默刷新还是强制跳转登录？",
+      "expect_file": "08_微服务接口规范与全局错误码手册.md",
+      "expect_keywords": ["ERR_AUTH_4012", "登录"]
     },
     {
-      "id": "travel_meal_subsidy",
-      "query": "出差餐补每天多少钱？如果会议主办方包饭呢？",
-      "expect_file": "01_差旅与报销管理制度.md",
-      "expect_keywords": ["100", "50"]
+      "id": "code_idempotency_header",
+      "category": "exact_code",
+      "query": "写接口防重传递的 X-Idempotency-Key 在 Redis 里保留多长时间？",
+      "expect_file": "08_微服务接口规范与全局错误码手册.md",
+      "expect_keywords": ["X-Idempotency-Key", "24 小时"]
     },
     {
-      "id": "travel_flight_rule",
-      "query": "什么情况下出差可以申请坐飞机经济舱？",
-      "expect_file": "01_差旅与报销管理制度.md",
-      "expect_keywords": ["4 小时", "6 小时"]
+      "id": "code_rate_limit_4291",
+      "category": "exact_code",
+      "query": "普通用户触发网关限流 ERR_RATE_4291 的默认速率阈值是多少？",
+      "expect_file": "08_微服务接口规范与全局错误码手册.md",
+      "expect_keywords": ["60 req/min", "ERR_RATE_4291"]
     },
     {
-      "id": "travel_reimburse_deadline",
-      "query": "出差结束后多久以内必须提交报销单？财务每月几号打款？",
-      "expect_file": "01_差旅与报销管理制度.md",
-      "expect_keywords": ["15", "10", "25"]
+      "id": "code_slow_query_threshold",
+      "category": "exact_code",
+      "query": "生产数据库慢查询 long_query_time 阈值配置是多少？单次扫描多少行会告警？",
+      "expect_file": "07_数据库慢查询与Redis性能治理指南.md",
+      "expect_keywords": ["0.5", "100,000"]
     },
     {
-      "id": "travel_approval_5000",
-      "query": "单笔差旅报销超过5000元需要谁额外复核？",
-      "expect_file": "01_差旅与报销管理制度.md",
-      "expect_keywords": ["财务总监"]
-    },
-    {
-      "id": "ops_p0_sla",
-      "query": "P0级故障的响应 SLA 和恢复目标分别是多久？",
-      "expect_file": "02_研发运维SOP与故障应急手册.md",
-      "expect_keywords": ["5 分钟", "30 分钟"]
-    },
-    {
-      "id": "ops_502_rollback",
-      "query": "线上刚发布后接口 502 暴增，第一步止血回滚命令是什么？",
+      "id": "code_502_rollback_cmd",
+      "category": "exact_code",
+      "query": "线上刚发布后 order-api 出现 502 暴增，一键止血回滚命令怎么写？",
       "expect_file": "02_研发运维SOP与故障应急手册.md",
       "expect_keywords": ["kubectl rollout undo"]
     },
     {
-      "id": "ops_redis_bigkey",
-      "query": "Redis 内存告警超过 85% 时，为什么不能用 KEYS *，应该怎么排查大 Key？",
+      "id": "code_cache_breakdown_lock",
+      "category": "exact_code",
+      "query": "防护缓存击穿时使用的 Redis 分布式互斥锁命令格式是什么？",
+      "expect_file": "07_数据库慢查询与Redis性能治理指南.md",
+      "expect_keywords": ["SET lock_key", "NX EX"]
+    },
+    {
+      "id": "code_l4_encryption",
+      "category": "exact_code",
+      "query": "L4 机密数据在存储加密和传输协议上分别强制要求什么标准？",
+      "expect_file": "10_研发环境权限申请与数据合规脱敏规范.md",
+      "expect_keywords": ["AES-256-GCM", "TLS 1.3"]
+    },
+    {
+      "id": "colloq_hotel_overbudget",
+      "category": "colloquial",
+      "query": "出差住酒店价格超预算了怎么办，多出来的钱公司给报吗？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["部门总监", "个人承担"]
+    },
+    {
+      "id": "colloq_overnight_work",
+      "category": "colloquial",
+      "query": "半夜紧急发版忙到凌晨三点才睡，第二天早上还要准时去公司吗？",
+      "expect_file": "06_考勤休假与加班调休制度.md",
+      "expect_keywords": ["02:00", "半天"]
+    },
+    {
+      "id": "colloq_buy_old_laptop",
+      "category": "colloquial",
+      "query": "配发的办公电脑用满三年换新机时，我能花钱自己买下来吗？怎么定价？",
+      "expect_file": "05_采购申请与固定资产管理办法.md",
+      "expect_keywords": ["10%", "买断"]
+    },
+    {
+      "id": "colloq_client_baijiu",
+      "category": "colloquial",
+      "query": "晚上陪大客户吃饭，买两瓶一千多块的茅台酒能走报销吗？",
+      "expect_file": "04_业务招待与团建费用报销制度.md",
+      "expect_keywords": ["500", "严禁"]
+    },
+    {
+      "id": "colloq_sick_leave_note",
+      "category": "colloquial",
+      "query": "感冒不舒服想请一天假在家躺着，必须去医院开证明吗？会扣工资吗？",
+      "expect_file": "06_考勤休假与加班调休制度.md",
+      "expect_keywords": ["1 天", "无需"]
+    },
+    {
+      "id": "colloq_redis_cpu_spike",
+      "category": "colloquial",
+      "query": "秒杀活动某个商品太火，把缓存单分片 CPU 打爆了该怎么排查和治理？",
+      "expect_file": "07_数据库慢查询与Redis性能治理指南.md",
+      "expect_keywords": ["--hotkeys", "二级缓存"]
+    },
+    {
+      "id": "colloq_deep_paging_slow",
+      "category": "colloquial",
+      "query": "列表接口翻到后面几万条数据时特别卡，应该改成什么分页方式？",
+      "expect_file": "08_微服务接口规范与全局错误码手册.md",
+      "expect_keywords": ["10,000", "cursor"]
+    },
+    {
+      "id": "colloq_late_taxi",
+      "category": "colloquial",
+      "query": "平时晚上加班太晚打车回家公司管不管？最晚几点以后免费？",
+      "expect_file": "06_考勤休假与加班调休制度.md",
+      "expect_keywords": ["21:00", "150"]
+    },
+    {
+      "id": "colloq_fired_revoke",
+      "category": "colloquial",
+      "query": "如果有人因为安全违规被辞退，他的线上权限和 VPN 什么时候停掉？",
+      "expect_file": "10_研发环境权限申请与数据合规脱敏规范.md",
+      "expect_keywords": ["即时冻结"]
+    },
+    {
+      "id": "colloq_prod_dump_local",
+      "category": "colloquial",
+      "query": "本地复现 bug 方便点，能不能直接把线上库导一份到自己笔记本里？",
+      "expect_file": "10_研发环境权限申请与数据合规脱敏规范.md",
+      "expect_keywords": ["严禁", "脱敏"]
+    },
+    {
+      "id": "colloq_noisy_alert",
+      "category": "colloquial",
+      "query": "群里天天刷屏误报警，或者有个告警亮了好几天没人管，有考核指标吗？",
+      "expect_file": "09_监控告警分级与值班OnCall规范.md",
+      "expect_keywords": ["10%", "3 天"]
+    },
+    {
+      "id": "colloq_big_table_ddl",
+      "category": "colloquial",
+      "query": "上千万行的老表要加个字段，怕把线上业务锁死，应该用什么工具在几点操作？",
+      "expect_file": "07_数据库慢查询与Redis性能治理指南.md",
+      "expect_keywords": ["gh-ost", "02:00"]
+    },
+    {
+      "id": "confuse_entertain_payout",
+      "category": "confusable",
+      "query": "请客户吃饭和部门团建的报销单，活动结束后最晚几天交？财务每月几号打款？",
+      "expect_file": "04_业务招待与团建费用报销制度.md",
+      "expect_keywords": ["10 个工作日", "15 日"]
+    },
+    {
+      "id": "confuse_travel_payout",
+      "category": "confusable",
+      "query": "因公出差结束后的报销单最晚多久提交？财务每月几号统一打款？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["15 个工作日", "10 日", "25 日"]
+    },
+    {
+      "id": "confuse_travel_5000_approve",
+      "category": "confusable",
+      "query": "单笔差旅报销超过 5000 元时需要额外抄送谁复核？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["财务总监"]
+    },
+    {
+      "id": "confuse_entertain_10000_approve",
+      "category": "confusable",
+      "query": "单笔业务招待费超过 10000 元需要哪两位领导联合审批？",
+      "expect_file": "04_业务招待与团建费用报销制度.md",
+      "expect_keywords": ["VP", "财务总监"]
+    },
+    {
+      "id": "confuse_purchase_quote",
+      "category": "confusable",
+      "query": "采购一笔 15000 元的办公物资需要几家供应商报价？最终审批人是谁？",
+      "expect_file": "05_采购申请与固定资产管理办法.md",
+      "expect_keywords": ["3 家", "部门总监"]
+    },
+    {
+      "id": "confuse_p0_alert_escalate",
+      "category": "confusable",
+      "query": "P0 紧急告警如果 5 分钟没人认领，系统会自动升级通知给谁？",
+      "expect_file": "09_监控告警分级与值班OnCall规范.md",
+      "expect_keywords": ["5 分钟", "研发总监"]
+    },
+    {
+      "id": "confuse_p0_mttr",
+      "category": "confusable",
+      "query": "P0 灾难级故障的响应 SLA 和恢复止血目标 MTTR 分别是多久？",
+      "expect_file": "02_研发运维SOP与故障应急手册.md",
+      "expect_keywords": ["5 分钟", "30 分钟"]
+    },
+    {
+      "id": "confuse_redis_bigkey_85",
+      "category": "confusable",
+      "query": "Redis 内存告警使用率超过 85% 时，为什么严禁 KEYS *，应该怎么排查大 Key？",
       "expect_file": "02_研发运维SOP与故障应急手册.md",
       "expect_keywords": ["SCAN", "--bigkeys"]
     },
     {
-      "id": "ops_postmortem_time",
-      "query": "P1 故障恢复后需要在多少小时内完成复盘文档？",
-      "expect_file": "02_研发运维SOP与故障应急手册.md",
-      "expect_keywords": ["48"]
+      "id": "confuse_prod_write_perm",
+      "category": "confusable",
+      "query": "临时申请生产环境数据库写权限订正数据需要谁审批？有效期最长几小时？",
+      "expect_file": "10_研发环境权限申请与数据合规脱敏规范.md",
+      "expect_keywords": ["部门总监", "DBA", "4 小时"]
     },
     {
-      "id": "sec_release_window",
-      "query": "常规生产发布窗口是每周几的几点？周五下午能发版吗？",
-      "expect_file": "03_研发安全与代码发布规范.md",
-      "expect_keywords": ["周二", "周四", "14:00", "17:00"]
+      "id": "confuse_oncall_allowance",
+      "category": "confusable",
+      "query": "研发 On-Call 值班补贴工作日和周末法定节假日分别是每天多少钱？",
+      "expect_file": "09_监控告警分级与值班OnCall规范.md",
+      "expect_keywords": ["150", "400"]
     },
     {
-      "id": "sec_canary_steps",
-      "query": "生产发布的灰度放量节奏是怎么安排的？",
-      "expect_file": "03_研发安全与代码发布规范.md",
-      "expect_keywords": ["20%", "100%"]
+      "id": "confuse_weekend_comp_leave",
+      "category": "confusable",
+      "query": "周末加班满几小时能换半天调休？换来的调休假有效期是几天？",
+      "expect_file": "06_考勤休假与加班调休制度.md",
+      "expect_keywords": ["4 小时", "90"]
     },
     {
-      "id": "sec_key_leak",
-      "query": "如果把 API Key 误提交到 Git 历史里了，只做 git revert 够吗？",
+      "id": "confuse_git_key_leak",
+      "category": "confusable",
+      "query": "不小心把 API Key 提交到 Git 仓库历史了，只做 git revert 够不够？",
       "expect_file": "03_研发安全与代码发布规范.md",
       "expect_keywords": ["轮换", "吊销"]
     },
     {
-      "id": "sec_core_review",
-      "query": "核心支付模块代码合并需要几个人 Approve？",
+      "id": "std_travel_hotel_tier",
+      "category": "standard",
+      "query": "普通员工去北京出差和经理去杭州出差，每晚住宿费上限分别是多少？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["550", "650"]
+    },
+    {
+      "id": "std_travel_flight_rule",
+      "category": "standard",
+      "query": "什么情况下出差可以申请坐飞机经济舱？需要提前几天预订？",
+      "expect_file": "01_差旅与报销管理制度.md",
+      "expect_keywords": ["4 小时", "6 小时", "3 天"]
+    },
+    {
+      "id": "std_release_window_canary",
+      "category": "standard",
+      "query": "常规生产发布窗口是每周几的几点？灰度放量分哪几个阶段？",
+      "expect_file": "03_研发安全与代码发布规范.md",
+      "expect_keywords": ["周二", "周四", "20%"]
+    },
+    {
+      "id": "std_core_code_review",
+      "category": "standard",
+      "query": "核心支付与鉴权模块代码合并到 main 分支需要几个人 Approve？",
       "expect_file": "03_研发安全与代码发布规范.md",
       "expect_keywords": ["2"]
     },
     {
-      "id": "refuse_stock_option",
-      "query": "公司员工期权的行权归属期和回购价格是怎么规定的？",
+      "id": "std_teambuilding_budget",
+      "category": "standard",
+      "query": "部门团建经费每人每季度多少钱？可以跨年结转使用吗？",
+      "expect_file": "04_业务招待与团建费用报销制度.md",
+      "expect_keywords": ["200", "不可跨年"]
+    },
+    {
+      "id": "std_algo_workstation",
+      "category": "standard",
+      "query": "算法和大数据岗位申请高配开发机的内存规格和采购预算上限是多少？",
+      "expect_file": "05_采购申请与固定资产管理办法.md",
+      "expect_keywords": ["64GB", "18,000"]
+    },
+    {
+      "id": "refuse_ood_stock_option",
+      "category": "refuse_ood",
+      "query": "公司员工期权的行权归属期和离职回购价格是怎么规定的？",
       "expect_refuse": true
     },
     {
-      "id": "refuse_gym_welfare",
+      "id": "refuse_ood_gym",
+      "category": "refuse_ood",
       "query": "公司总部健身房的开放时间和淋浴间预约流程是什么？",
+      "expect_refuse": true
+    },
+    {
+      "id": "refuse_ood_performance_bonus",
+      "category": "refuse_ood",
+      "query": "公司年度绩效考核 S/A/B/C 各等级的强制分布比例和年终奖月数系数是多少？",
+      "expect_refuse": true
+    },
+    {
+      "id": "refuse_ood_referral_bonus",
+      "category": "refuse_ood",
+      "query": "内部推荐高级研发工程师入职的伯乐奖是多少钱？过试用期多久发放？",
+      "expect_refuse": true
+    },
+    {
+      "id": "refuse_ood_parking_fee",
+      "category": "refuse_ood",
+      "query": "公司园区地下车库包月停车费多少钱？新能源充电桩电费怎么结算？",
+      "expect_refuse": true
+    },
+    {
+      "id": "refuse_bnd_overseas_travel",
+      "category": "refuse_boundary",
+      "query": "去美国和欧洲出差的海外酒店住宿标准以及外币汇率折算规则是什么？",
+      "expect_refuse": true
+    },
+    {
+      "id": "refuse_bnd_canteen_card",
+      "category": "refuse_boundary",
+      "query": "公司员工食堂早餐和午餐的刷卡定价标准以及饭卡充值规则是什么？",
+      "expect_refuse": true
+    },
+    {
+      "id": "refuse_bnd_maternity_leave",
+      "category": "refuse_boundary",
+      "query": "女员工产假、男员工陪产假和育儿假分别可以休多少天？",
+      "expect_refuse": true
+    },
+    {
+      "id": "refuse_bnd_k8s_etcd_backup",
+      "category": "refuse_boundary",
+      "query": "Kubernetes 生产集群升级内核版本和 etcd 定时快照备份的标准命令是什么？",
+      "expect_refuse": true
+    },
+    {
+      "id": "refuse_bnd_mongodb_shard",
+      "category": "refuse_boundary",
+      "query": "MongoDB 分片集群的片键选择规范以及副本集选举超时参数怎么配置？",
       "expect_refuse": true
     }
   ]
