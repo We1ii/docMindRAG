@@ -171,3 +171,56 @@ def test_rbac_prefiltering_and_audit_feedback_metrics(tmp_path, monkeypatch):
     finally:
         app.dependency_overrides.clear()
         vec_store.close()
+
+
+def test_async_upload_job_queue_and_docx_ingestion(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("RERANK_MODEL", raising=False)
+
+    doc_store = DocStore(db_path=str(tmp_path / "docmind.db"))
+    vec_store = VectorStore(url="", path=str(tmp_path / "qdrant"))
+    svc = ServiceContainer(doc_store, vec_store, llm_client=_FakeLLM())
+    app.dependency_overrides[get_services] = lambda: svc
+
+    xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>财务规范</w:t></w:r></w:p>
+        <w:p><w:r><w:t>北京出差住宿上限 550 元/晚。</w:t></w:r></w:p>
+      </w:body>
+    </w:document>"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("word/document.xml", xml.encode("utf-8"))
+
+    try:
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/documents/upload/async",
+                files={"file": ("finance.docx", buf.getvalue())},
+                data={"category": "行政制度", "allowed_roles": "*"},
+            )
+            assert resp.status_code == 202
+            job = resp.json()
+            assert job["job_id"].startswith("job_")
+
+            # TestClient 会在请求结束时同步执行完 BackgroundTasks，因此查询应已 completed
+            polled = client.get(f"/api/jobs/{job['job_id']}")
+            assert polled.status_code == 200
+            body = polled.json()
+            assert body["status"] == "completed"
+            assert body["result_status"] == "indexed"
+            assert body["child_chunks"] >= 1
+
+            jobs_list = client.get("/api/jobs").json()
+            assert any(j["job_id"] == job["job_id"] for j in jobs_list)
+
+            chat = client.post("/api/chat", json={"query": "北京出差住宿上限", "use_rewrite": False}).json()
+            assert chat["refused"] is False
+            assert any(c["filename"] == "finance.docx" for c in chat["citations"])
+    finally:
+        app.dependency_overrides.clear()
+        vec_store.close()

@@ -56,6 +56,22 @@ class IngestResponse(BaseModel):
     allowed_roles: list[str] = Field(default_factory=lambda: ["*"])
 
 
+class IngestJobInfo(BaseModel):
+    job_id: str
+    filename: str
+    category: str = "通用"
+    allowed_roles: list[str] = Field(default_factory=lambda: ["*"])
+    status: Literal["pending", "parsing", "embedding", "completed", "failed"]
+    result_status: Optional[str] = None
+    doc_id: Optional[str] = None
+    parent_chunks: int = 0
+    child_chunks: int = 0
+    vector_indexed: bool = False
+    error: str = ""
+    created_at: str
+    updated_at: str
+
+
 class RetrievedContext(BaseModel):
     parent_id: str
     chunk_id: str

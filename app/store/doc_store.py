@@ -225,6 +225,20 @@ class DocStore:
             cur = conn.execute("DELETE FROM documents WHERE doc_id = ?", (doc_id,))
             return cur.rowcount > 0
 
+    def corpus_version(self) -> str:
+        """返回轻量级语料版本指纹（用于 BM25 内存索引缓存自动失效与跨进程一致性）"""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt,
+                       COALESCE(MAX(updated_at), '') AS last_ts,
+                       COALESCE(SUM(child_count), 0) AS total_children,
+                       COALESCE(GROUP_CONCAT(sha256 || ':' || allowed_roles, '|'), '') AS sig
+                FROM documents
+                """
+            ).fetchone()
+        return f"{row['cnt']}:{row['last_ts']}:{row['total_children']}:{hash(row['sig'])}"
+
     def list_child_chunks(
         self,
         category: Optional[str] = None,

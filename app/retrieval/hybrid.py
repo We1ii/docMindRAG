@@ -5,14 +5,15 @@
   Stage 3（回填）：按 parent_id 去重并回填完整 Parent Chunk 上下文给生成层
 """
 import logging
+import threading
 from typing import Optional
 
-from app.retrieval.bm25 import bm25_search, rrf_fuse
+from app.retrieval.bm25 import BM25Index, rrf_fuse
 from app.retrieval.embeddings import embed_texts, is_embedding_enabled
 from app.retrieval.reranker import is_rerank_enabled, rerank
 from app.retrieval.vector_store import VectorStore
 from app.schemas import ChildChunk, RetrievedContext
-from app.store.doc_store import DocStore
+from app.store.doc_store import DocStore, can_access
 
 logger = logging.getLogger("docmind.retrieval")
 
@@ -21,6 +22,32 @@ class HybridRetriever:
     def __init__(self, doc_store: DocStore, vector_store: VectorStore):
         self.doc_store = doc_store
         self.vector_store = vector_store
+        self._lock = threading.RLock()
+        self._cache_version: Optional[str] = None
+        self._cached_chunks: list[ChildChunk] = []
+        self._cached_bm25: Optional[BM25Index] = None
+        self.bm25_cache_builds: int = 0
+        self.bm25_cache_hits: int = 0
+
+    def invalidate_cache(self) -> None:
+        with self._lock:
+            self._cache_version = None
+            self._cached_chunks = []
+            self._cached_bm25 = None
+
+    def _get_cached_corpus(self) -> tuple[list[ChildChunk], BM25Index]:
+        ver = self.doc_store.corpus_version()
+        with self._lock:
+            if self._cache_version == ver and self._cached_bm25 is not None:
+                self.bm25_cache_hits += 1
+                return self._cached_chunks, self._cached_bm25
+            all_chunks = self.doc_store.list_child_chunks()
+            bm25_idx = BM25Index(all_chunks)
+            self._cache_version = ver
+            self._cached_chunks = all_chunks
+            self._cached_bm25 = bm25_idx
+            self.bm25_cache_builds += 1
+            return all_chunks, bm25_idx
 
     def retrieve(
         self,
@@ -37,17 +64,30 @@ class HybridRetriever:
         返回 (contexts, retrieval_mode)。
         支持 category / user_role 检索前过滤（Pre-filtering）以及 use_vector / use_bm25 / use_rerank 消融开关。
         """
-        children = self.doc_store.list_child_chunks(category=category, user_role=user_role)
-        if not children:
+        all_chunks, bm25_idx = self._get_cached_corpus()
+        if not all_chunks:
             return [], "empty"
 
-        by_id: dict[str, ChildChunk] = {c.chunk_id: c for c in children}
+        # 检索前权限与分类过滤（Pre-filtering）
+        filtered_chunks = [
+            c
+            for c in all_chunks
+            if (not category or c.category == category)
+            and (not user_role or can_access(user_role, c.allowed_roles))
+        ]
+        if not filtered_chunks:
+            return [], "empty"
+
+        by_id: dict[str, ChildChunk] = {c.chunk_id: c for c in filtered_chunks}
+        allowed_ids: Optional[set[str]] = (
+            set(by_id.keys()) if len(filtered_chunks) < len(all_chunks) else None
+        )
         recall_k = max(top_k * 4, 20)
 
-        # ---- Stage 1A: BM25 稀疏召回 ----
+        # ---- Stage 1A: BM25 稀疏召回（命中内存倒排索引缓存） ----
         bm25_hits: list[tuple[ChildChunk, float]] = []
         if use_bm25:
-            bm25_hits = bm25_search(query, children, top_k=recall_k)
+            bm25_hits = bm25_idx.search(query, top_k=recall_k, allowed_ids=allowed_ids)
         bm25_ranks = {c.chunk_id: idx + 1 for idx, (c, _) in enumerate(bm25_hits)}
 
         # ---- Stage 1B: Qdrant 稠密向量召回 ----

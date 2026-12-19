@@ -2,7 +2,7 @@
 import os
 from functools import lru_cache
 from typing import Optional
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -19,11 +19,13 @@ from app.schemas import (
     ChatResponse,
     DocumentInfo,
     FeedbackRequest,
+    IngestJobInfo,
     IngestResponse,
     MetricsResponse,
 )
 from app.store.audit_store import AuditStore
 from app.store.doc_store import DocStore
+from app.store.job_store import JobStore
 
 app = FastAPI(
     title="DocMindRAG — 企业级文档知识库问答 API",
@@ -49,6 +51,7 @@ class ServiceContainer:
         self.doc_store = doc_store
         self.vector_store = vector_store
         self.audit_store = AuditStore(db_path=doc_store.db_path)
+        self.job_store = JobStore(db_path=doc_store.db_path)
         self.pipeline = IngestionPipeline(doc_store, vector_store)
         self.retriever = HybridRetriever(doc_store, vector_store)
         self.qa_engine = QAEngine(self.retriever, llm_client=llm_client, audit_store=self.audit_store)
@@ -104,6 +107,75 @@ async def upload_document(
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _run_ingest_job(
+    svc: ServiceContainer,
+    job_id: str,
+    filename: str,
+    raw: bytes,
+    category: str,
+    allowed_roles: str,
+    force: bool,
+) -> None:
+    try:
+        res = svc.pipeline.ingest_bytes(
+            filename,
+            raw,
+            category=category,
+            allowed_roles=allowed_roles,
+            force=force,
+            on_stage=lambda st: svc.job_store.update_job(job_id, status=st),
+        )
+        svc.job_store.update_job(
+            job_id,
+            status="completed",
+            result_status=res.status,
+            doc_id=res.doc_id,
+            parent_chunks=res.parent_chunks,
+            child_chunks=res.child_chunks,
+            vector_indexed=res.vector_indexed,
+        )
+    except Exception as e:
+        svc.job_store.update_job(job_id, status="failed", error=str(e))
+
+
+@app.post("/api/documents/upload/async", response_model=IngestJobInfo, status_code=202)
+async def upload_document_async(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    category: str = Form("通用"),
+    allowed_roles: str = Form("*"),
+    force: bool = Form(False),
+    svc: ServiceContainer = Depends(get_services),
+):
+    """异步文档上传：立即返回 202 + job_id，后台执行解析、切块与向量化，防大文件请求超时"""
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="文件名不能为空")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    job = svc.job_store.create_job(file.filename, category=category, allowed_roles=allowed_roles)
+    background_tasks.add_task(
+        _run_ingest_job, svc, job.job_id, file.filename, raw, category, allowed_roles, force
+    )
+    return job
+
+
+@app.get("/api/jobs", response_model=list[IngestJobInfo])
+def list_jobs(
+    limit: int = Query(20, ge=1, le=100),
+    svc: ServiceContainer = Depends(get_services),
+):
+    return svc.job_store.list_jobs(limit=limit)
+
+
+@app.get("/api/jobs/{job_id}", response_model=IngestJobInfo)
+def get_job(job_id: str, svc: ServiceContainer = Depends(get_services)):
+    job = svc.job_store.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"未找到入库任务: {job_id}")
+    return job
 
 
 @app.delete("/api/documents/{doc_id}")

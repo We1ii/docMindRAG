@@ -73,3 +73,32 @@ def test_two_stage_hybrid_with_qdrant_and_rerank(tmp_path, monkeypatch):
     ops_only, _ = retriever.retrieve("Redis 告警怎么排查", top_k=3, category="运维SOP", use_rerank=False)
     assert all(c.category == "运维SOP" for c in ops_only)
     vec_store.close()
+
+
+def test_bm25_memory_cache_hits_and_invalidates_on_update(tmp_path, monkeypatch):
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("RERANK_MODEL", raising=False)
+
+    doc_store = DocStore(db_path=str(tmp_path / "docmind.db"))
+    vec_store = VectorStore(url="", path=str(tmp_path / "qdrant"))
+    pipeline = IngestionPipeline(doc_store, vec_store)
+    pipeline.ingest_bytes("a.md", "# 制度\n\n北京住宿上限 550 元。".encode("utf-8"))
+
+    retriever = hybrid.HybridRetriever(doc_store, vec_store)
+    ctx1, _ = retriever.retrieve("北京住宿", top_k=3, use_vector=False, use_rerank=False)
+    assert len(ctx1) == 1
+    assert retriever.bm25_cache_builds == 1
+    assert retriever.bm25_cache_hits == 0
+
+    # 第二次查询命中内存倒排索引缓存，不重复建索引
+    ctx2, _ = retriever.retrieve("北京住宿", top_k=3, use_vector=False, use_rerank=False)
+    assert len(ctx2) == 1
+    assert retriever.bm25_cache_builds == 1
+    assert retriever.bm25_cache_hits == 1
+
+    # 新增文档后 corpus_version 变化 -> 自动失效并重建缓存
+    pipeline.ingest_bytes("b.md", "# 运维\n\n错误码 ERR_PAY_5003 禁止立即重试扣款。".encode("utf-8"))
+    ctx3, _ = retriever.retrieve("ERR_PAY_5003", top_k=3, use_vector=False, use_rerank=False)
+    assert retriever.bm25_cache_builds == 2
+    assert any(c.filename == "b.md" for c in ctx3)
+    vec_store.close()

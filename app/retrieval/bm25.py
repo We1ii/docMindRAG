@@ -1,6 +1,7 @@
-"""零外部依赖中英文 Okapi BM25 稀疏检索与 RRF（Reciprocal Rank Fusion）融合重排"""
+"""零外部依赖中英文 Okapi BM25 稀疏检索（支持预构建倒排索引缓存）与 RRF 融合重排"""
 import math
 import re
+from typing import Optional
 from app.schemas import ChildChunk
 
 _ZH_STOPWORDS = frozenset("的了和与或有在是我你他她它这那什么怎么如何吗呢吧啊及对把被让给")
@@ -21,6 +22,69 @@ def tokenize(text: str) -> list[str]:
     return tokens
 
 
+class BM25Index:
+    """预分词倒排 BM25 内存索引：一次建索引，多次毫秒级检索（支持按 chunk_id 集合做 Pre-filtering）"""
+
+    def __init__(self, chunks: list[ChildChunk]):
+        self.chunks = list(chunks)
+        self.n_docs = len(self.chunks)
+        self.doc_lens: list[int] = []
+        self.tfs: list[dict[str, int]] = []
+        self.df: dict[str, int] = {}
+        self.postings: dict[str, list[int]] = {}
+
+        total_len = 0
+        for idx, c in enumerate(self.chunks):
+            toks = tokenize(c.content)
+            dl = len(toks) or 1
+            self.doc_lens.append(dl)
+            total_len += dl
+
+            tf: dict[str, int] = {}
+            for tok in toks:
+                tf[tok] = tf.get(tok, 0) + 1
+            self.tfs.append(tf)
+
+            for tok in tf:
+                self.df[tok] = self.df.get(tok, 0) + 1
+                self.postings.setdefault(tok, []).append(idx)
+
+        self.avgdl = (total_len / self.n_docs) if self.n_docs else 1.0
+
+    def search(
+        self,
+        query: str,
+        top_k: int = 20,
+        allowed_ids: Optional[set[str]] = None,
+        k1: float = 1.5,
+        b: float = 0.75,
+    ) -> list[tuple[ChildChunk, float]]:
+        q_tokens = tokenize(query)
+        if not q_tokens or not self.n_docs:
+            return []
+
+        unique_q = list(dict.fromkeys(q_tokens))
+        scores: dict[int, float] = {}
+        for tok in unique_q:
+            doc_indices = self.postings.get(tok)
+            if not doc_indices:
+                continue
+            n_q = self.df[tok]
+            idf = math.log((self.n_docs - n_q + 0.5) / (n_q + 0.5) + 1.0)
+            for idx in doc_indices:
+                if allowed_ids is not None and self.chunks[idx].chunk_id not in allowed_ids:
+                    continue
+                f = self.tfs[idx][tok]
+                dl = self.doc_lens[idx]
+                denom = f + k1 * (1.0 - b + b * dl / self.avgdl)
+                scores[idx] = scores.get(idx, 0.0) + idf * (f * (k1 + 1.0)) / denom
+
+        if not scores:
+            return []
+        ranked = sorted(scores.items(), key=lambda x: -x[1])[:top_k]
+        return [(self.chunks[idx], round(sc, 4)) for idx, sc in ranked]
+
+
 def bm25_search(
     query: str,
     chunks: list[ChildChunk],
@@ -29,42 +93,9 @@ def bm25_search(
     b: float = 0.75,
 ) -> list[tuple[ChildChunk, float]]:
     """对子块执行 Okapi BM25 检索，返回按分数降序排列的 [(ChildChunk, score), ...]"""
-    q_tokens = tokenize(query)
-    if not q_tokens or not chunks:
+    if not query or not chunks:
         return []
-
-    docs = [tokenize(c.content) for c in chunks]
-    n_docs = len(docs)
-    avgdl = sum(len(d) for d in docs) / n_docs if n_docs else 1.0
-
-    df: dict[str, int] = {}
-    tfs: list[dict[str, int]] = []
-    for doc in docs:
-        tf: dict[str, int] = {}
-        for tok in doc:
-            tf[tok] = tf.get(tok, 0) + 1
-        tfs.append(tf)
-        for tok in tf:
-            df[tok] = df.get(tok, 0) + 1
-
-    unique_q = list(dict.fromkeys(q_tokens))
-    scored: list[tuple[ChildChunk, float]] = []
-    for chunk, doc, tf in zip(chunks, docs, tfs):
-        dl = len(doc) or 1
-        score = 0.0
-        for tok in unique_q:
-            f = tf.get(tok, 0)
-            if f == 0:
-                continue
-            n_q = df.get(tok, 0)
-            idf = math.log((n_docs - n_q + 0.5) / (n_q + 0.5) + 1.0)
-            denom = f + k1 * (1.0 - b + b * dl / avgdl)
-            score += idf * (f * (k1 + 1.0)) / denom
-        if score > 0:
-            scored.append((chunk, round(score, 4)))
-
-    scored.sort(key=lambda x: -x[1])
-    return scored[:top_k]
+    return BM25Index(chunks).search(query, top_k=top_k, k1=k1, b=b)
 
 
 def rrf_fuse(

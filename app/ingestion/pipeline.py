@@ -2,7 +2,7 @@
 import hashlib
 import logging
 import uuid
-from typing import Optional
+from typing import Callable, Optional
 
 from app.ingestion.chunker import build_parent_child_chunks
 from app.ingestion.parser import parse_bytes
@@ -30,6 +30,7 @@ class IngestionPipeline:
         category: str = "通用",
         allowed_roles: Optional[list[str] | str] = None,
         force: bool = False,
+        on_stage: Optional[Callable[[str], None]] = None,
     ) -> IngestResponse:
         digest = compute_sha256(data)
         roles = normalize_roles(allowed_roles)
@@ -57,6 +58,8 @@ class IngestionPipeline:
             uuid.uuid5(uuid.NAMESPACE_URL, f"doc:{filename}")
         )
 
+        if on_stage:
+            on_stage("parsing")
         sections = parse_bytes(filename, data)
         parents, children = build_parent_child_chunks(
             doc_id=doc_id,
@@ -82,6 +85,8 @@ class IngestionPipeline:
 
         vector_indexed = False
         if children and is_embedding_enabled():
+            if on_stage:
+                on_stage("embedding")
             try:
                 vectors = embed_texts([c.content for c in children])
                 self.vector_store.upsert_chunks(children, vectors)

@@ -698,8 +698,8 @@
         </div>
         <div class="upload-box" id="uploadBox">
           <p>点击或拖拽上传知识文档</p>
-          <small>支持 .md / .pdf / .txt · SHA-256 自动去重增量更新</small>
-          <input type="file" id="fileInput" accept=".md,.pdf,.txt" hidden />
+          <small>支持 .md / .pdf / .docx / .txt · 异步任务入库 + SHA-256 去重</small>
+          <input type="file" id="fileInput" accept=".md,.pdf,.docx,.txt" hidden />
         </div>
         <div class="upload-controls">
           <select id="uploadCategory">
@@ -939,18 +939,42 @@
     async function uploadFile(file) {
       const msg = $("uploadMsg");
       msg.className = "upload-msg ok";
-      msg.textContent = `正在解析并向量化 ${file.name} ...`;
+      msg.textContent = `正在提交异步入库任务：${file.name} ...`;
       const fd = new FormData();
       fd.append("file", file);
       fd.append("category", $("uploadCategory").value);
       fd.append("allowed_roles", $("uploadRoles").value);
       fd.append("force", $("uploadForce").checked ? "true" : "false");
       try {
-        const res = await fetch("/api/documents/upload", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "上传失败");
+        const res = await fetch("/api/documents/upload/async", { method: "POST", body: fd });
+        const job = await res.json();
+        if (!res.ok) throw new Error(job.detail || "提交任务失败");
+
+        const stageMap = {
+          pending: "排队中",
+          parsing: "解析与父子切块中",
+          embedding: "向量化写入 Qdrant 中",
+          completed: "已完成",
+          failed: "失败",
+        };
+        msg.textContent = `任务 ${job.job_id}：${stageMap[job.status] || job.status} ...`;
+
+        // 轮询异步入库任务状态直到完成或失败
+        let cur = job;
+        for (let i = 0; i < 150; i++) {
+          if (cur.status === "completed" || cur.status === "failed") break;
+          await new Promise((r) => setTimeout(r, 400));
+          const poll = await fetch(`/api/jobs/${encodeURIComponent(job.job_id)}`);
+          if (!poll.ok) break;
+          cur = await poll.json();
+          msg.textContent = `任务 ${cur.job_id}：${stageMap[cur.status] || cur.status} ...`;
+        }
+
+        if (cur.status === "failed") {
+          throw new Error(cur.error || "后台入库失败");
+        }
         msg.className = "upload-msg ok";
-        msg.textContent = `[${data.status}] ${data.filename}：${data.parent_chunks}P / ${data.child_chunks}C（向量=${data.vector_indexed ? "已入库" : "仅BM25"}）`;
+        msg.textContent = `[${cur.result_status || cur.status}] ${cur.filename}：${cur.parent_chunks}P / ${cur.child_chunks}C（向量=${cur.vector_indexed ? "已入库" : "仅BM25"}）`;
         await Promise.all([loadDocuments(), loadHealth()]);
       } catch (e) {
         msg.className = "upload-msg err";

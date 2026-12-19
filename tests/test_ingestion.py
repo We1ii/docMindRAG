@@ -1,5 +1,7 @@
+import io
+import zipfile
 from app.ingestion.chunker import build_parent_child_chunks
-from app.ingestion.parser import parse_markdown
+from app.ingestion.parser import parse_bytes, parse_markdown
 from app.ingestion.pipeline import IngestionPipeline
 from app.retrieval.vector_store import VectorStore
 from app.store.doc_store import DocStore
@@ -65,3 +67,30 @@ def test_pipeline_dedup_incremental_update_and_delete(tmp_path, monkeypatch):
     assert doc_store.list_documents() == []
     assert doc_store.list_child_chunks() == []
     vec_store.close()
+
+
+def _make_sample_docx() -> bytes:
+    xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>差旅制度</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>住宿标准</w:t></w:r></w:p>
+        <w:p><w:r><w:t>一线城市普通员工上限 550 元/晚。</w:t></w:r></w:p>
+        <w:tbl>
+          <w:tr><w:tc><w:p><w:r><w:t>城市</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>标准</w:t></w:r></w:p></w:tc></w:tr>
+          <w:tr><w:tc><w:p><w:r><w:t>北京</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>550元</w:t></w:r></w:p></w:tc></w:tr>
+        </w:tbl>
+      </w:body>
+    </w:document>"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("word/document.xml", xml.encode("utf-8"))
+    return buf.getvalue()
+
+
+def test_docx_parser_extracts_headings_paragraphs_and_tables():
+    sections = parse_bytes("policy.docx", _make_sample_docx())
+    assert len(sections) == 1
+    assert sections[0].title == "差旅制度 > 住宿标准"
+    assert "550 元/晚" in sections[0].content
+    assert "| 北京 | 550元 |" in sections[0].content
